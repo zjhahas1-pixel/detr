@@ -1,0 +1,231 @@
+_BASE_: [
+  '../../runtime.yml',
+  '../../rtdetr/_base_/rtdetr_r50vd.yml',
+  '../../rtdetr/_base_/rtdetr_reader.yml',
+]
+
+# ================= 全局配置 =================
+use_gpu: true
+log_iter: 20
+save_dir: output_scheme_b
+save_interval: 1000 # 视情况调整
+eval_interval: 1000 # 视情况调整
+
+# SSOD 设置
+ssod_method: Semi_RTDETR
+use_simple_ema: True
+ema_decay: 0.9996
+
+# ================= 模型架构 (RT-DETR) =================
+architecture: DETR
+pretrain_student_weights: /root/data1/PaddleDetection/pretrained/ResNet50_vd_ssld_v2_pretrained.pdparams
+pretrain_teacher_weights: /root/data1/PaddleDetection/pretrained/ResNet50_vd_ssld_v2_pretrained.pdparams
+
+# 关键设置：冷启动策略
+DETR_SSOD:
+  teacher: DETR
+  student: DETR
+  train_cfg:
+    sup_weight: 1.0
+    unsup_weight: 1.0
+    # 关键：因为是从 ResNet 开始，Teacher 一开始是废的
+    # 前 2000 次迭代只训练 Student，让它先学会看图，再启动 Teacher
+    ema_start_iters: 2000 
+    pseudo_label_initial_score_thr: 0.6
+    min_pseduo_box_size: 0
+    concat_sup_data: True
+  test_cfg:
+    inference_on: teacher # 训练稳定后，Teacher 效果最好
+
+# 必须显式定义 DETR 组件
+hidden_dim: 256
+use_focal_loss: True
+eval_size: [640, 640]
+
+DETR:
+  backbone: ResNet
+  neck: HybridEncoder
+  transformer: RTDETRTransformer
+  detr_head: DINOHead
+  post_process: DETRPostProcess
+  post_process_semi: DETRBBoxSemiPostProcess
+
+ResNet:
+  depth: 50
+  variant: d
+  norm_type: bn
+  freeze_at: 0
+  return_idx: [1, 2, 3]
+  lr_mult_list: [0.1, 0.1, 0.1, 0.1]
+  num_stages: 4
+  freeze_stem_only: True
+
+HybridEncoder:
+  hidden_dim: 256
+  use_encoder_idx: [2]
+  num_encoder_layers: 1
+  encoder_layer:
+    name: TransformerLayer
+    d_model: 256
+    nhead: 8
+    dim_feedforward: 1024
+    dropout: 0.
+    activation: 'gelu'
+  expansion: 1.0
+
+RTDETRTransformer:
+  num_queries: 300
+  position_embed_type: sine
+  feat_strides: [8, 16, 32]
+  num_levels: 3
+  nhead: 8
+  num_decoder_layers: 6
+  dim_feedforward: 1024
+  dropout: 0.0
+  activation: relu
+  num_denoising: 100
+  label_noise_ratio: 0.5
+  box_noise_scale: 1.0
+  learnt_init_query: False
+
+DINOHead:
+  loss:
+    name: DINOLoss
+    loss_coeff: {class: 1, bbox: 5, giou: 2}
+    aux_loss: True
+    use_vfl: True
+    matcher:
+      name: HungarianMatcher
+      matcher_coeff: {class: 2, bbox: 5, giou: 2}
+    use_uni_match: True
+
+DETRPostProcess:
+  num_top_queries: 300
+
+# ================= 数据读取 (Reader) =================
+worker_num: 2 # 建议设为 2 或 4，设为 0 会慢
+num_classes: 1
+
+# 训练集读取器 (半监督核心)
+SemiTrainReader:
+  sample_transforms:
+    - Decode: {}
+    - RandomDistort: {prob: 0.8}
+    - RandomExpand: {fill_value: [123.675, 116.28, 103.53]} # ImageNet 均值填充
+    - RandomCrop: {prob: 0.8}
+    - RandomFlip: {}
+  
+  # 弱增强 (给 Teacher 看)
+  weak_aug:
+    - RandomResize: {target_size: [[640, 1333], [672, 1333], [704, 1333], [736, 1333], [768, 1333], [800, 1333]], keep_ratio: True, interp: 2}
+    # 修正：使用 ImageNet 标准归一化
+    - NormalizeImage: {mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225], is_scale: True}
+    - Permute: {}
+  
+  # 强增强 (给 Student 看)
+  strong_aug:
+    - RandomResize: {target_size: [[640, 1333], [672, 1333], [704, 1333], [736, 1333], [768, 1333], [800, 1333]], keep_ratio: True, interp: 1}
+    - StrongAugImage: {transforms: [
+        RandomColorJitter: {prob: 0.8, brightness: 0.4, contrast: 0.4, saturation: 0.4, hue: 0.1},
+        RandomErasingCrop: {},
+        RandomGaussianBlur: {prob: 0.5, sigma: [0.1, 2.0]},
+        RandomGrayscale: {prob: 0.2},
+      ]}
+    # 修正：使用 ImageNet 标准归一化
+    - NormalizeImage: {mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225], is_scale: True}
+    - Permute: {}
+
+  # 批次处理 (必须加 PadBatch)
+  sup_batch_transforms:
+    - PadBatch: {pad_to_stride: 32}
+  unsup_batch_transforms:
+    - PadBatch: {pad_to_stride: 32}
+
+  sup_batch_size: 2   # 如果显存够，建议改大
+  unsup_batch_size: 6 # 通常 unsup 是 sup 的 1~3 倍
+  shuffle: True
+  drop_last: True
+  collate_batch: false # 必须为 false 以支持 SemiTrainReader 内部逻辑
+
+# 验证集读取器
+EvalReader:
+  sample_transforms:
+    - Decode: {}
+    # 修正：keep_ratio=True，防止变形
+    - Resize: {target_size: [640, 640], keep_ratio: True, interp: 2}
+    # 修正：使用 ImageNet 标准归一化
+    - NormalizeImage: {mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225], is_scale: True}
+    - Permute: {}
+    # 修正：增加 PadBatch，应对 keep_ratio 产生的黑边
+    - PadBatch: {pad_to_stride: 32}
+  batch_size: 2
+  shuffle: false
+  drop_last: false
+  allow_empty: true
+
+# 测试/推理读取器
+TestReader:
+  inputs_def:
+    image_shape: [3, 640, 640]
+  sample_transforms:
+    - Decode: {}
+    - Resize: {target_size: [640, 640], keep_ratio: True, interp: 1}
+    # 修正：使用 ImageNet 标准归一化
+    - NormalizeImage: {mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225], is_scale: True}
+    - Permute: {}
+    - PadBatch: {pad_to_stride: 32}
+  batch_size: 1
+  shuffle: false
+  drop_last: false
+  allow_empty: true
+
+# ================= 数据集路径 =================
+metric: COCO
+TrainDataset:
+  !SemiCOCODataSet
+    image_dir: train_label_images
+    anno_path: annotations/final_dataset.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/my_custom_dataset
+    data_fields: ['image', 'gt_bbox', 'gt_class', 'is_crowd']
+    allow_empty: true
+
+UnsupTrainDataset:
+  !SemiCOCODataSet
+    image_dir: train_unlabel_images
+    anno_path: annotations/train_unlabeled.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/my_custom_dataset
+    data_fields: ['image']
+    supervised: False
+
+EvalDataset:
+  !COCODataSet
+    image_dir: val_images
+    anno_path: annotations/val.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/my_custom_dataset
+    allow_empty: true
+
+TestDataset:
+  !ImageFolder
+    anno_path: annotations/val_with_neg.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/my_custom_dataset
+
+# ================= 优化器与调度 =================
+epoch: 75
+
+LearningRate:
+  base_lr: 0.0001
+  schedulers:
+  - !PiecewiseDecay
+    gamma: 0.1
+    milestones: [50]
+    use_warmup: false # 冷启动不需要太长的 warmup，因为 lr 本来就不大
+  - !LinearWarmup
+    start_factor: 0.001
+    steps: 1000
+
+OptimizerBuilder:
+  clip_grad_by_norm: 0.1
+  regularizer: false
+  optimizer:
+    type: AdamW
+    weight_decay: 0.0001

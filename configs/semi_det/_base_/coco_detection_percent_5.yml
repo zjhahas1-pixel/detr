@@ -1,0 +1,32 @@
+metric: COCO
+num_classes: 1
+
+# partial labeled COCO, use `SemiCOCODataSet` rather than `COCODataSet`
+TrainDataset:
+  !SemiCOCODataSet
+    image_dir: train_label_images
+    anno_path: annotations/train1.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10
+    data_fields: ['image', 'gt_bbox', 'gt_class', 'is_crowd']
+    
+
+# partial unlabeled COCO, use `SemiCOCODataSet` rather than `COCODataSet`
+UnsupTrainDataset:
+  !SemiCOCODataSet
+    image_dir: train_unlabel_images
+    anno_path: annotations/unlabeled1.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10
+    data_fields: ['image']
+    supervised: False
+
+EvalDataset:
+  !COCODataSet
+    image_dir: val_images
+    anno_path: annotations/val.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10
+    allow_empty: true
+
+TestDataset:
+   !ImageFolder
+    anno_path: annotations/val.json # also support txt (like VOC's label_list.txt)
+    dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10 # if set, anno_path will be 'dataset_dir/anno_path'

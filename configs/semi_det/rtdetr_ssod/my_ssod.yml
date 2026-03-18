@@ -1,0 +1,257 @@
+_BASE_: [
+  '../../runtime.yml',
+  '../../rtdetr/_base_/rtdetr_r50vd.yml',
+  '../../rtdetr/_base_/rtdetr_reader.yml',
+]
+
+#for debug
+eval_interval: 43    #43
+save_interval: 43     #43
+weights: results/ASF+MDPIoU/output/best_model/model.pdparams
+find_unused_parameters: true
+save_dir: output_new1/ginues
+log_iter: 10
+ssod_method: Semi_RTDETR
+### global config
+use_simple_ema: True
+ema_decay: 0.9996
+use_gpu: true
+
+### reader config
+worker_num: 0
+num_classes: 1
+
+### reader config
+SemiTrainReader:
+  sample_transforms:
+    - Decode: {}
+    - RandomResize: {target_size: [[640, 1333], [672, 1333], [704, 1333], [736, 1333], [768, 1333], [800, 1333]], keep_ratio: False, interp: 2}
+    - RandomFlip: {}
+    - NormalizeBox: {}
+    
+  weak_aug:
+    - NormalizeImage: {mean: [0., 0., 0.], std: [1., 1., 1.], norm_type: none}
+    - BboxXYXY2XYWH: {}
+  strong_aug:
+    - StrongAugImage: {transforms: [
+        RandomColorJitter: {prob: 0.8, brightness: 0.4, contrast: 0.4, saturation: 0.4, hue: 0.1},
+        RandomErasingCrop: {},
+        RandomGaussianBlur: {prob: 0.5, sigma: [0.1, 2.0]},
+        RandomGrayscale: {prob: 0.2},
+      ]}
+    - NormalizeImage: {mean: [0., 0., 0.], std: [1., 1., 1.], norm_type: none}
+    - BboxXYXY2XYWH: {}
+  sup_batch_transforms:
+    - Permute: {}
+    #- BboxXYXY2XYWH: {}
+    - PadBatch: {pad_to_stride: 32}
+    
+    # ❌ 必须删除 Gt2FCOSTarget，RT-DETR 不需要它
+  unsup_batch_transforms:
+    - Permute: {}
+    - PadBatch: {pad_to_stride: 32}
+  sup_batch_size: 4
+  unsup_batch_size: 4
+  shuffle: True
+  drop_last: True
+  collate_batch: false
+  use_shared_memory: false
+  allow_empty: true
+
+# ✅ 修改后 (请复制替换 EvalReader 和 TestReader 部分)
+EvalReader:
+  sample_transforms:
+    - Decode: {}
+    - Resize: {target_size: [640, 640], keep_ratio: False, interp: 2}
+    # 修正1: 使用与训练一致的均值和方差
+    - NormalizeImage: {mean: [0., 0., 0.], std: [1., 1., 1.], norm_type: none}
+    - Permute: {}
+    # 修正2: 添加坐标归一化
+    - NormalizeBox: {} 
+  batch_size: 4
+  shuffle: false
+  drop_last: false
+  allow_empty: true
+
+TestReader:
+  sample_transforms:
+    - Decode: {}
+    - Resize: { target_size: [640, 640], keep_ratio: False, interp: 2 }
+    # 修正1: 使用与训练一致的均值和方差
+    - NormalizeImage: {mean: [0., 0., 0.], std: [1., 1., 1.], norm_type: none}
+    - Permute: {}
+    # 注意：TestReader 用于 infer.py，通常不需要 NormalizeBox 因为没有标签，
+    # 但保持一致性无害。如果是纯预测（无标签），这一行可不加，但 Image Normalize 必须改。
+  batch_size: 4
+  shuffle: false
+  drop_last: false
+  allow_empty: true
+
+
+pretrain_student_weights: results/ASF+MDPIoU/output/best_model/model.pdparams
+pretrain_teacher_weights: results/ASF+MDPIoU/output/best_model/model.pdparams
+
+hidden_dim: 256
+use_focal_loss: True
+eval_size: [640, 640]
+
+architecture: DETR
+DETR:
+  backbone: ResNet
+  neck: HybridEncoder
+  transformer: RTDETRTransformer
+  detr_head: DINOHead
+  post_process: DETRPostProcess
+  post_process_semi: DETRBBoxSemiPostProcess
+ResNet:
+  # index 0 stands for res2
+  depth: 50
+  variant: d
+  norm_type: bn
+  freeze_at: 0
+  return_idx: [1, 2, 3]
+  lr_mult_list: [0.1, 0.1, 0.1, 0.1]
+  num_stages: 4
+  freeze_stem_only: True
+
+HybridEncoder:
+  hidden_dim: 256
+  use_encoder_idx: [2]
+  num_encoder_layers: 1
+  encoder_layer:
+    name: TransformerLayer
+    d_model: 256
+    nhead: 8
+    dim_feedforward: 1024
+    dropout: 0.
+    activation: 'gelu'
+  expansion: 1.0
+
+
+RTDETRTransformer:
+  num_queries: 300
+  position_embed_type: sine
+  feat_strides: [8, 16, 32]
+  num_levels: 3
+  nhead: 8
+  num_decoder_layers: 6
+  dim_feedforward: 1024
+  dropout: 0.0
+  activation: relu
+  num_denoising: 100
+  label_noise_ratio: 0.5
+  box_noise_scale: 1.0
+  learnt_init_query: False
+
+DINOHead:
+  loss:
+    name: DINOLoss
+    loss_coeff: {class: 1, bbox: 5, giou: 2}
+    aux_loss: True
+    use_vfl: false
+    pseudo_class_weight_power: 0.5
+    pseudo_class_weight_min: 0.7
+    pseudo_bbox_weight_power: 1.0
+    pseudo_bbox_weight_min: 0.0
+    iou_loss_type: 'mpdiou'  
+    matcher:
+      name: HungarianMatcher
+      matcher_coeff: {class: 2, bbox: 5, giou: 2}
+    use_uni_match: True
+DETRPostProcess:
+  num_top_queries: 300
+
+
+
+SSOD: DETR_SSOD
+DETR_SSOD:
+  teacher: DETR
+  student: DETR
+  teacher_cfg:
+    backbone: ResNet
+    neck: HybridEncoder
+    transformer: RTDETRTransformer
+    detr_head: DINOHead
+    post_process: DETRPostProcess
+    post_process_semi: DETRBBoxSemiPostProcess
+  student_cfg:
+    backbone: ResNet
+    neck: HybridEncoder
+    transformer: RTDETRTransformer
+    detr_head: DINOHead
+    post_process: DETRPostProcess
+    post_process_semi: DETRBBoxSemiPostProcess
+  train_cfg:
+    sup_weight: 1.0
+    unsup_weight: 1.5
+    ema_start_iters: 0
+    pseudo_label_initial_score_thr: 0.45 #0.5
+    pseudo_label_final_score_thr: 0.52
+    pseudo_label_log_interval: 50
+    pseudo_label_min_kept_per_image: 3
+    min_pseduo_box_size: 0
+    concat_sup_data: True
+  test_cfg:
+    inference_on: teacher
+
+
+
+metric: COCO
+num_classes: 1
+
+# partial labeled COCO, use `SemiCOCODataSet` rather than `COCODataSet`
+# TrainDataset:
+#   !SemiCOCODataSet
+#     image_dir: train_label_images
+#     anno_path: annotations/train1.json
+#     dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10
+#     data_fields: ['image', 'gt_bbox', 'gt_class', 'is_crowd']
+#     allow_empty: true
+TrainDataset:
+  !COCODataSet
+    image_dir: train_label_images
+    anno_path: annotations/train1.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10
+    data_fields: ['image', 'gt_bbox', 'gt_class', 'is_crowd']
+    allow_empty: true
+# partial unlabeled COCO, use `SemiCOCODataSet` rather than `COCODataSet`
+UnsupTrainDataset:
+  !SemiCOCODataSet
+    image_dir: train_unlabel_images
+    anno_path: annotations/unlabeled1.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10
+    data_fields: ['image']
+    supervised: False
+
+EvalDataset:
+  !COCODataSet
+    image_dir: val_images
+    anno_path: annotations/val.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10
+    allow_empty: true
+
+TestDataset:
+  !ImageFolder
+    anno_path: annotations/test.json # also support txt (like VOC's label_list.txt)
+    dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10 # if set, anno_path will be 'dataset_dir/anno_path'
+
+epoch: 35 #epoch: 60
+
+LearningRate:
+  base_lr: 0.0001
+  schedulers:
+  - !PiecewiseDecay
+    gamma: 0.1
+    milestones: [25,30]
+    use_warmup: false
+  - !LinearWarmup
+    start_factor: 0.001
+    steps: 50
+  
+
+OptimizerBuilder:
+  clip_grad_by_norm: 0.1
+  regularizer: false
+  optimizer:
+    type: AdamW
+    weight_decay: 0.0001

@@ -1,0 +1,27 @@
+_BASE_: ['./my_ssod.yml']
+
+save_dir: output_new1/exp_f
+
+DINOHead:
+  loss:
+    use_vfl: false
+    pseudo_class_weight_power: 0.5
+    pseudo_class_weight_min: 0.7
+    pseudo_bbox_weight_power: 1.0
+    pseudo_bbox_weight_min: 0.0
+
+DETR_SSOD:
+  train_cfg:
+    unsup_weight: 1.5
+    pseudo_label_initial_score_thr: 0.45
+    pseudo_label_final_score_thr: 0.53
+    pseudo_label_log_interval: 50
+    pseudo_label_min_kept_per_image: 3
+    pseudo_label_dynamic_thr_delta: 0.0
+    soft_filter_box_weight: 0.85
+    soft_filter_cls_weight: 0.45
+    soft_filter_high_score_thr: 0.56
+    soft_filter_high_score_relief: 0.50
+    soft_filter_stable_box_thr: 0.40
+    soft_filter_min_weight: 0.08
+    soft_filter_high_score_min_weight: 0.50

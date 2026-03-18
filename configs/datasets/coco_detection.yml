@@ -1,0 +1,24 @@
+metric: COCO
+num_classes: 1
+
+TrainDataset:
+  name: COCODataSet
+  image_dir: train_label_images
+  anno_path: annotations/train1.json
+  dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10
+  data_fields: ['image', 'gt_bbox', 'gt_class', 'is_crowd']
+  
+
+EvalDataset:
+  name: COCODataSet
+  image_dir: val_images
+  anno_path: annotations/val.json
+  dataset_dir: /root/data1/PaddleDetection/dataset/mydatas_10
+  allow_empty: true
+
+TestDataset:
+  !ImageFolder
+    anno_path: annotations/val.json # 指向存在的任意json均可
+    dataset_dir: root/data1/PaddleDetection/dataset/mydatas_10
+
+

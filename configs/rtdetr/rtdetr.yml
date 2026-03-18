@@ -1,0 +1,64 @@
+_BASE_: [
+  '../datasets/coco_detection.yml',
+  '../runtime.yml',
+  '_base_/optimizer_6x.yml',
+  '_base_/rtdetr_r50vd.yml',
+  '_base_/rtdetr_reader.yml',
+]
+
+# ================= 任务与训练周期配置 =================
+# 单类别：爬跨行为
+num_classes: 1
+# 训练轮数
+epoch: 60
+
+# ================= 数据集路径配置 =================
+# 你的数据集存放路径
+TrainDataset:
+  !COCODataSet
+    image_dir: train
+    anno_path: annotations/train2.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/dataV2
+    data_fields: ['image', 'gt_bbox', 'gt_class', 'is_crowd']
+    allow_empty: true
+
+EvalDataset:
+  !COCODataSet
+    image_dir: val_images
+    anno_path: annotations/val1.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/dataV2
+    allow_empty: true
+
+TestDataset:
+  !ImageFolder
+    anno_path: annotations/val1.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/dataV2
+
+# ================= DataLoader 配置 =================
+# 你之前的 batch_size 是 16，如果在 _base_ 里没有修改，可以在这里覆盖
+worker_num: 0
+TrainReader:
+   batch_size: 16
+
+# ================= 学习率与优化器策略 =================
+LearningRate:
+  base_lr: 0.0001
+  schedulers:
+  - !PiecewiseDecay
+    gamma: 0.1
+    milestones: [45,55]
+    use_warmup: true
+  - !LinearWarmup
+    start_factor: 0.0001
+    steps: 500
+
+# ================= 模型头部与损失函数配置 =================
+# 这里包含了你自定义的 DINOLoss 和 MDPIoU 设置
+DINOHead:
+  loss:
+    name: DINOLoss
+    loss_coeff: {class: 1, bbox: 5, giou: 2}
+    aux_loss: True
+    use_vfl: false
+    iou_loss_type: 'mpdiou'
+

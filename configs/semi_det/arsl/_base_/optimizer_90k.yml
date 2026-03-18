@@ -1,0 +1,41 @@
+# 1. 训练总时长控制
+epoch: 32  # 保持逻辑上的epoch概念，实际由max_iter控制
+# 建议将 max_iter 从 90k 降至 15k-18k
+# 计算：18000 step * 5.6s/step ≈ 28小时 (如果能优化batch_size提速，时间会缩短)
+max_iter: 18000 
+epoch_iter: 1000 # 每1000次保存一次权重/打印日志
+optimize_rate: 1
+# 2. 学习率调整 (至关重要！)
+LearningRate:
+  # 原始 0.02 是给 8卡x8batch=64 用的。
+  # 如果你是单卡，且显存满了(14G)，假设你跑的 batch_size=4 或 8。
+  # 线性换算公式：New_LR = 0.02 * (你的总BatchSize / 64)
+  # 假设你单卡 BS=8 (4有标+4无标)，LR 应设为 0.0025
+  base_lr: 0.0025 
+  schedulers:
+  - !PiecewiseDecay
+    gamma: 0.1
+    # 在训练结束前再衰减，或者保持恒定。
+    # 这里设置为 12k 和 16k 进行衰减 (对应 max_iter 18k)
+    milestones: [12000, 16000] 
+  - !LinearWarmup
+    start_factor: 0.001 # 预热起点低一点更稳
+    steps: 500 # 适当缩短预热步数
+
+# 3. 半监督策略调整 (SEMISUPNET)
+SEMISUPNET:
+  BBOX_THRESHOLD: 0.5 
+  TEACHER_UPDATE_ITER: 1
+  
+  # 关键参数：Burn-In (完全有监督训练的步数)
+  # 你的全监督数据集很小 (500张)。
+  # 如果 BatchSize(Labeled)=4，则 1个epoch = 125 steps。
+  # 建议先跑 40-50 个 epoch 纯监督，让 Teacher 达到之前 mAP 53.7 的 80% 功力以上。
+  # 50 epoch * 125 steps = 6250 steps。
+  BURN_UP_STEP: 6000 
+  
+  EMA_KEEP_RATE: 0.9996
+  UNSUP_LOSS_WEIGHT: 1.0 
+  
+  # 伪标签预热，开启半监督后缓慢增加权重
+  PSEUDO_WARM_UP_STEPS: 2000

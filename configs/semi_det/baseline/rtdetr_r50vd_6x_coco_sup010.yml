@@ -1,0 +1,88 @@
+_BASE_: [
+  '../../rtdetr/rtdetr_r50vd_6x_coco.yml',
+]
+
+# 1. 基础设置
+log_iter: 20
+snapshot_epoch: 10
+weights: output2/rtdetr_cow_sup/model_final
+pretrain_weights: https://paddledet.bj.bcebos.com/models/pretrained/ResNet50_vd_ssld_v2_pretrained.pdparams
+
+
+
+# 3. 数据集
+TrainDataset:
+  !COCODataSet
+    image_dir: images
+    anno_path: annotations/train_labeled.json
+    dataset_dir: /root/data1/PaddleDetection/dataset/my_custom_dataset
+    data_fields: ['image', 'gt_bbox', 'gt_class', 'is_crowd']
+
+
+
+# 4. 读取器配置
+worker_num: 4
+
+# --- 训练读取器 (保持不变) ---
+TrainReader:
+  batch_size: 16
+  sample_transforms:
+    - Decode: {}
+    - RandomDistort: {prob: 0.8}
+    - RandomExpand: {fill_value: [123.675, 116.28, 103.53]}
+    - RandomCrop: {prob: 0.8}
+    - RandomFlip: {}
+  batch_transforms:
+    - BatchRandomResize: {target_size: [480, 512, 544, 576, 608, 640, 640, 640, 672, 704, 736, 768, 800], random_size: True, random_interp: True, keep_ratio: False}
+    - NormalizeImage: {mean: [0., 0., 0.], std: [1., 1., 1.], norm_type: none}
+    - NormalizeBox: {}
+    - BboxXYXY2XYWH: {}
+    - Permute: {}
+  shuffle: true
+  drop_last: true
+  collate_batch: false
+  use_shared_memory: false
+
+# --- 评估读取器 (修复报错) ---
+EvalReader:
+  batch_size: 4
+  sample_transforms:
+    - Decode: {}
+    # 【修复】删除了 interpolation 参数，防止报错
+    - Resize: {target_size: [640, 640], keep_ratio: False}
+    - NormalizeImage: {mean: [0., 0., 0.], std: [1., 1., 1.], norm_type: none}
+    - Permute: {}
+  batch_transforms:
+    - PadBatch: {pad_to_stride: 32}
+
+# --- 测试读取器 (修复报错) ---
+TestReader:
+  batch_size: 1
+  sample_transforms:
+    - Decode: {}
+    # 【修复】删除了 interpolation 参数
+    - Resize: {target_size: [640, 640], keep_ratio: False}
+    - NormalizeImage: {mean: [0., 0., 0.], std: [1., 1., 1.], norm_type: none}
+    - Permute: {}
+  batch_transforms:
+    - PadBatch: {pad_to_stride: 32}
+
+# 5. 优化器
+epoch: 72
+LearningRate:
+  base_lr: 0.0001
+  schedulers:
+  - !PiecewiseDecay
+    gamma: 0.1
+    milestones: [60]
+    use_warmup: true
+  - !LinearWarmup
+    start_factor: 0.001
+    steps: 1000
+
+OptimizerBuilder:
+  clip_grad_by_norm: 0.1
+  regularizer: false
+  optimizer:
+    type: AdamW
+    weight_decay: 0.0001

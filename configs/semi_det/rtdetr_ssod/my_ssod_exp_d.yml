@@ -1,0 +1,24 @@
+_BASE_: ['./my_ssod.yml']
+
+save_dir: output_new1/exp_d
+
+architecture: DETR
+
+DETR:
+  backbone: ResNet
+
+DINOHead:
+  loss:
+    use_vfl: false
+    pseudo_class_weight_power: 0.5
+    pseudo_class_weight_min: 0.7
+    pseudo_bbox_weight_power: 1.0
+    pseudo_bbox_weight_min: 0.0
+
+DETR_SSOD:
+  train_cfg:
+    unsup_weight: 1.5
+    pseudo_label_initial_score_thr: 0.45
+    pseudo_label_final_score_thr: 0.52
+    pseudo_label_log_interval: 50
+    pseudo_label_min_kept_per_image: 3
